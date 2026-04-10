@@ -1,0 +1,900 @@
+
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>実施結果報告書 一括チェッカー</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://unpkg.com/@phosphor-icons/web"></script>
+  <style>
+    /* スクロールバーのカスタマイズ等 */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans p-4 md:p-6 min-h-screen">
+
+  <div class="max-w-7xl mx-auto space-y-6">
+    
+    <!-- Header -->
+    <header class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div class="flex items-center gap-4">
+        <div class="p-3 bg-blue-100 text-blue-600 rounded-lg">
+          <i class="ph ph-list-checks text-3xl"></i>
+        </div>
+        <div>
+          <h1 class="text-2xl font-bold text-slate-900">実施結果報告書 一括チェッカー</h1>
+          <p class="text-sm text-slate-500 mt-1">複数のExcelファイルを読み込み、自動判定してスプレッドシートへ転送します。</p>
+        </div>
+      </div>
+      <button 
+        onclick="toggleConfig()"
+        class="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-medium transition-colors border border-slate-300"
+      >
+        <i class="ph ph-gear text-lg"></i>
+        判定条件・連携設定
+        <i id="config-chevron" class="ph ph-caret-down text-lg"></i>
+      </button>
+    </header>
+
+    <!-- Configuration Panel -->
+    <div id="config-panel" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">指定 訓練期間（開始）</label>
+          <input type="date" id="config-start" value="2026-01-11" onchange="updateConfig()" class="w-full p-2 border rounded focus:ring-2 focus:ring-blue-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">指定 訓練期間（終了）</label>
+          <input type="date" id="config-end" value="2026-02-20" onchange="updateConfig()" class="w-full p-2 border rounded focus:ring-2 focus:ring-blue-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">指定 訓練コース名称</label>
+          <input type="text" id="config-course" value="AI＆DXアドバンス講座：最先端のビジネス活用" onchange="updateConfig()" class="w-full p-2 border rounded focus:ring-2 focus:ring-blue-500 outline-none" />
+        </div>
+      </div>
+      <div class="pt-4 border-t border-slate-100">
+        <div class="flex items-center justify-between mb-1">
+          <label class="block text-sm font-medium text-slate-700">スプレッドシート連携用 Webhook URL (GAS)</label>
+          <button onclick="toggleGasInstruction()" class="text-xs text-blue-600 hover:underline">【列変更版】GAS再設定の手順</button>
+        </div>
+        <input type="url" id="config-webhook" onchange="updateConfig()" placeholder="https://script.google.com/macros/s/.../exec" class="w-full p-2 border rounded focus:ring-2 focus:ring-blue-500 outline-none font-mono text-sm bg-yellow-50" />
+        
+        <div id="gas-instruction" class="hidden mt-3 p-4 bg-slate-50 border rounded-lg text-sm space-y-3">
+          <p class="text-red-600 font-bold">⚠️ A列〜Q列の形式に転送データを変更したため、以下の手順で再度GASコードを更新してください。</p>
+          <ol class="list-decimal list-inside space-y-1 ml-2">
+            <li>スプレッドシートの「拡張機能」＞「Apps Script」を開く。</li>
+            <li>エディタの内容を<strong>以下のコードに全て書き換えて保存</strong>する。</li>
+            <li>右上の「デプロイ」＞<strong>「新しいデプロイ」</strong>を選択。</li>
+            <li>アクセスできるユーザーを<strong>「全員」</strong>にしてデプロイ。</li>
+            <li>新しく発行された「ウェブアプリのURL」をコピーし、<strong>上の黄色い入力欄に貼り付け直す</strong>。</li>
+          </ol>
+          <textarea readonly id="gas-code-template" class="w-full h-48 p-2 mt-2 font-mono text-xs bg-slate-800 text-slate-50 rounded outline-none resize-none"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Content Grid -->
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      
+      <!-- Sidebar -->
+      <div class="xl:col-span-3 space-y-4 sticky top-6">
+        <!-- Drop Area -->
+        <div 
+          id="drop-area"
+          class="border-2 border-dashed rounded-xl p-6 text-center transition-all bg-white border-slate-300 hover:border-blue-400 shadow-sm"
+        >
+          <i id="drop-icon" class="ph ph-cloud-arrow-up text-5xl mb-2 text-slate-400"></i>
+          <h3 class="text-md font-medium text-slate-800 mb-1">複数ファイルをドロップ</h3>
+          <p class="text-xs text-slate-500 mb-4">.xlsx, .csv をまとめて追加</p>
+          <label class="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg shadow-sm hover:bg-slate-50 cursor-pointer font-medium text-xs transition-colors inline-block w-full">
+            ファイルを選択
+            <input type="file" multiple class="hidden" accept=".xlsx, .xls, .csv" id="file-input" />
+          </label>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+          <div class="text-sm font-medium text-slate-700 border-b pb-2">
+            読み込み済み: <span id="report-count" class="text-blue-600 font-bold text-lg">0</span> 件
+          </div>
+
+          <button 
+            id="btn-evaluate"
+            onclick="handleEvaluateAll()" 
+            disabled
+            class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-lg shadow-sm transition-all flex justify-center items-center gap-2 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
+          >
+            <i class="ph ph-check-circle text-lg" id="icon-evaluate"></i>
+            <span id="text-evaluate">一括判定を実行</span>
+          </button>
+
+          <button 
+            id="btn-send"
+            onclick="handleSubmitAllToSpreadsheet()"
+            disabled
+            class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-lg shadow-sm transition-all flex justify-center items-center gap-2 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
+          >
+            <i class="ph ph-paper-plane-right text-lg" id="icon-send"></i>
+            <span id="text-send">結果を一括送信</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Content (Reports List) -->
+      <div id="reports-container" class="xl:col-span-9 space-y-4">
+        <!-- 初期状態（空） -->
+        <div class="bg-white border border-dashed border-slate-300 rounded-xl flex flex-col items-center justify-center p-12 text-slate-400 min-h-[400px]">
+          <i class="ph ph-file-text text-7xl mb-4 opacity-30"></i>
+          <p class="text-lg">左側のエリアに報告書ファイルをドロップしてください。</p>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    // ==========================================
+    // グローバル変数と設定
+    // ==========================================
+    // ★重要: GitHub等に公開する場合は自身のGemini APIキーをここに設定してください。
+    const apiKey = ""; 
+
+    let config = {
+      targetPeriodStart: '2026-01-11',
+      targetPeriodEnd: '2026-02-20',
+      targetCourseName: 'AI＆DXアドバンス講座：最先端のビジネス活用',
+      gasWebhookUrl: ''
+    };
+
+    let reports = [];
+    let isEvaluating = false;
+    let isSending = false;
+
+    // ==========================================
+    // GASのコードテンプレート
+    // ==========================================
+    const gasCodeTemplate = `// A列〜Q列の形式に合わせて転送するGASコード
+function doGet(e) { return processRequest(e); }
+function doPost(e) { return processRequest(e); }
+
+function processRequest(e) {
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+    var dataStr = "";
+    
+    if (e.parameter && e.parameter.data) { dataStr = e.parameter.data; } 
+    else if (e.postData && e.postData.contents) { dataStr = e.postData.contents; } 
+    else { throw new Error("データが見つかりません。"); }
+
+    var data = JSON.parse(dataStr);
+    if (!Array.isArray(data)) { data = [data]; }
+    
+    // データをA列〜Q列の順番でスプレッドシートに追記
+    data.forEach(function(item) {
+      sheet.appendRow([
+        item.colA_ReportName,         // A列：報告書名
+        item.colB_CompanyName,        // B列：事業所名
+        item.colC_StudentName,        // C列：名前
+        item.colD_Period,             // D列：実施期間
+        item.colE_Location,           // E列：実施場所
+        item.colF_CourseName,         // F列：コース名
+        item.colG_ResultStatus,       // G列：総合判定
+        item.colH_CharCount,          // H列：文字数(数字)
+        item.colI_CheckCompany,       // I列：事業所の名称が空欄ではないか（〇か✖）
+        item.colJ_CheckStudent,       // J列：受講者氏名が空欄ではないか（〇か✖）
+        item.colK_CheckPeriod,        // K列：訓練の実施期間が指定の期間内か（〇か✖）
+        item.colL_CheckLocation,      // L列：訓練の実施場所が空欄ではないか（〇か✖）
+        item.colM_CheckCourse,        // M列：訓練コースの名称が指定の記載になっているか（〇か✖）
+        item.colN_CheckContentLength, // N列：内容は300文字以上か（〇か✖）
+        item.colO_CheckContentQuality,// O列：内容の具体性・AI生成等のNGがないか（〇か✖）
+        item.colP_NgDetails,          // P列：✖の詳細
+        item.colQ_NgSuggestions       // Q列：✖の修正案
+      ]);
+    });
+    
+    if (e.parameter && e.parameter.callback) {
+      var resultStr = e.parameter.callback + '(' + JSON.stringify({"status": "success"}) + ')';
+      return ContentService.createTextOutput(resultStr).setMimeType(ContentService.MimeType.JAVASCRIPT);
+    }
+    return ContentService.createTextOutput(JSON.stringify({"status": "success"})).setMimeType(ContentService.MimeType.JSON);
+  } catch(err) {
+    if (e.parameter && e.parameter.callback) {
+      var errorStr = e.parameter.callback + '(' + JSON.stringify({"status": "error", "error": err.toString()}) + ')';
+      return ContentService.createTextOutput(errorStr).setMimeType(ContentService.MimeType.JAVASCRIPT);
+    }
+    return ContentService.createTextOutput(JSON.stringify({"error": err.toString()})).setMimeType(ContentService.MimeType.JSON);
+  }
+}`;
+    document.getElementById('gas-code-template').value = gasCodeTemplate;
+
+    // ==========================================
+    // UIの切り替えと設定更新
+    // ==========================================
+    function toggleConfig() {
+      const panel = document.getElementById('config-panel');
+      const icon = document.getElementById('config-chevron');
+      if (panel.classList.contains('hidden')) {
+        panel.classList.remove('hidden');
+        icon.classList.replace('ph-caret-down', 'ph-caret-up');
+      } else {
+        panel.classList.add('hidden');
+        icon.classList.replace('ph-caret-up', 'ph-caret-down');
+      }
+    }
+
+    function toggleGasInstruction() {
+      const instruction = document.getElementById('gas-instruction');
+      instruction.classList.toggle('hidden');
+    }
+
+    function updateConfig() {
+      config.targetPeriodStart = document.getElementById('config-start').value;
+      config.targetPeriodEnd = document.getElementById('config-end').value;
+      config.targetCourseName = document.getElementById('config-course').value;
+      config.gasWebhookUrl = document.getElementById('config-webhook').value;
+      updateActionButtons();
+    }
+
+    // ==========================================
+    // ドラッグ＆ドロップ・ファイル読み込み
+    // ==========================================
+    const dropArea = document.getElementById('drop-area');
+    const dropIcon = document.getElementById('drop-icon');
+    const fileInput = document.getElementById('file-input');
+
+    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+      dropArea.addEventListener(eventName, preventDefaults, false);
+    });
+
+    function preventDefaults(e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+
+    ['dragenter', 'dragover'].forEach(eventName => {
+      dropArea.addEventListener(eventName, () => {
+        dropArea.classList.add('border-blue-500', 'bg-blue-50', 'scale-105', 'shadow-lg');
+        dropArea.classList.remove('border-slate-300');
+        dropIcon.classList.replace('text-slate-400', 'text-blue-500');
+      }, false);
+    });
+
+    ['dragleave', 'drop'].forEach(eventName => {
+      dropArea.addEventListener(eventName, () => {
+        dropArea.classList.remove('border-blue-500', 'bg-blue-50', 'scale-105', 'shadow-lg');
+        dropArea.classList.add('border-slate-300');
+        dropIcon.classList.replace('text-blue-500', 'text-slate-400');
+      }, false);
+    });
+
+    dropArea.addEventListener('drop', (e) => {
+      const files = e.dataTransfer.files;
+      if (files.length > 0) processFiles(files);
+    }, false);
+
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files.length > 0) processFiles(e.target.files);
+    });
+
+    // ==========================================
+    // データ抽出ロジック (SheetJS)
+    // ==========================================
+    function escapeHtml(unsafe) {
+      if (!unsafe) return '';
+      return String(unsafe)
+           .replace(/&/g, "&amp;")
+           .replace(/</g, "&lt;")
+           .replace(/>/g, "&gt;")
+           .replace(/"/g, "&quot;")
+           .replace(/'/g, "&#039;");
+    }
+
+    const extractDataFromRows = (rows, fileName) => {
+      let extractedData = { companyName: '', studentName: '', periodStart: '', periodEnd: '', location: '', courseName: '', content: '' };
+      
+      rows.forEach((row, rowIndex) => {
+        if (!row || !Array.isArray(row)) return;
+        const rowStr = row.join('');
+
+        if (rowStr.includes('事業所の名称')) {
+          const companyIndex = row.findIndex(c => typeof c === 'string' && c.includes('事業所の名称'));
+          if (companyIndex !== -1) {
+            for (let i = companyIndex + 1; i < row.length; i++) {
+              if (row[i] && String(row[i]).trim() !== '' && !String(row[i]).includes('受講者氏名')) {
+                extractedData.companyName = String(row[i]).trim();
+                break;
+              }
+            }
+          }
+        }
+        
+        if (rowStr.includes('受講者氏名')) {
+          const studentIndex = row.findIndex(c => typeof c === 'string' && c.includes('受講者氏名'));
+          if (studentIndex !== -1) {
+            for (let i = studentIndex + 1; i < row.length; i++) {
+              if (row[i] && String(row[i]).trim() !== '') {
+                extractedData.studentName = String(row[i]).trim();
+                break;
+              }
+            }
+          }
+        }
+
+        if (rowStr.includes('訓練の実施期間')) {
+          const text = row.filter(cell => cell != null && cell !== '').join('');
+          const matches = text.match(/(\d{4})[^0-9]*?年[^0-9]*?(\d{1,2})[^0-9]*?月[^0-9]*?(\d{1,2})[^0-9]*?日/g);
+          if (matches && matches.length >= 2) {
+            const parseDate = (dateStr) => {
+              const m = dateStr.match(/(\d{4}).*?(\d{1,2}).*?(\d{1,2})/);
+              if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+              return '';
+            };
+            extractedData.periodStart = parseDate(matches[0]);
+            extractedData.periodEnd = parseDate(matches[1]);
+          }
+        }
+
+        if (rowStr.includes('訓練の実施場所')) {
+          const locationIndex = row.findIndex(c => typeof c === 'string' && c.includes('訓練の実施場所'));
+          if (locationIndex !== -1) {
+            for (let i = locationIndex + 1; i < row.length; i++) {
+              if (row[i] && String(row[i]).trim() !== '') {
+                extractedData.location = String(row[i]).trim();
+                break;
+              }
+            }
+          }
+        }
+
+        if (rowStr.includes('訓練コースの名称')) {
+          for (let k = rowIndex + 1; k < Math.min(rowIndex + 5, rows.length); k++) {
+            const nextRow = rows[k];
+            if (!nextRow) continue;
+            const text = nextRow.filter(c => c != null && c !== '').join('');
+            if (text && !text.includes('内容') && !text.includes('学んだこと')) {
+              extractedData.courseName = text.trim();
+              break;
+            }
+          }
+        }
+
+        if (rowStr.includes('内容') && rowStr.includes('学んだこと')) {
+          let contentArr = [];
+          for (let k = rowIndex + 1; k < rows.length; k++) {
+            const nextRow = rows[k];
+            if (!nextRow) continue;
+            const text = nextRow.filter(c => c != null && c !== '').join(' ');
+            
+            if (text.includes('該当する場合はチェック') || 
+                text.includes('事業主命令により') || 
+                text.includes('内容に誤りがないこと') || 
+                text.includes('訓練受講者の署名') ||
+                text.includes('事業主記載欄')) {
+              break;
+            }
+            if (text.trim() !== '') {
+              contentArr.push(text.trim());
+            }
+          }
+          extractedData.content = contentArr.join('\n');
+        }
+      });
+
+      return {
+        id: 'report_' + Math.random().toString(36).substr(2, 9),
+        fileName: fileName,
+        data: extractedData,
+        result: null 
+      };
+    };
+
+    async function processFiles(files) {
+      if (!window.XLSX) {
+        alert("Excel処理ライブラリの読み込みを待っています。");
+        return;
+      }
+
+      const newReports = [];
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        try {
+          const report = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+              try {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, { type: 'array' });
+                const firstSheetName = workbook.SheetNames[0];
+                const worksheet = workbook.Sheets[firstSheetName];
+                const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+                resolve(extractDataFromRows(rows, file.name));
+              } catch (err) { reject(err); }
+            };
+            reader.onerror = reject;
+            reader.readAsArrayBuffer(file);
+          });
+          newReports.push(report);
+        } catch (error) {
+          console.error(error);
+        }
+      }
+
+      reports = [...reports, ...newReports];
+      renderReports();
+      updateActionButtons();
+    }
+
+    // ==========================================
+    // レポートの更新と削除
+    // ==========================================
+    window.updateReportData = (id, field, value) => {
+      const reportIndex = reports.findIndex(r => r.id === id);
+      if (reportIndex !== -1) {
+        reports[reportIndex].data[field] = value;
+        reports[reportIndex].result = null; // 変更があったら判定結果をリセット
+        renderReports(); // 再描画
+      }
+    };
+
+    window.removeReport = (id) => {
+      reports = reports.filter(r => r.id !== id);
+      renderReports();
+      updateActionButtons();
+    };
+
+    // ==========================================
+    // UI レンダリング
+    // ==========================================
+    function updateActionButtons() {
+      document.getElementById('report-count').innerText = reports.length;
+      
+      const btnEvaluate = document.getElementById('btn-evaluate');
+      const btnSend = document.getElementById('btn-send');
+      
+      btnEvaluate.disabled = isEvaluating || reports.length === 0;
+      
+      const hasEvaluated = reports.some(r => r.result !== null);
+      // webhook URLがない場合は送信ボタンを押せない
+      btnSend.disabled = isSending || !config.gasWebhookUrl || !hasEvaluated;
+
+      // ボタンの見た目更新
+      if(isEvaluating) {
+        document.getElementById('icon-evaluate').className = "ph ph-spinner ph-spin text-lg";
+        document.getElementById('text-evaluate').innerText = "AI判定中...";
+      } else {
+        document.getElementById('icon-evaluate').className = "ph ph-check-circle text-lg";
+        document.getElementById('text-evaluate').innerText = "一括判定を実行";
+      }
+
+      if(isSending) {
+        document.getElementById('icon-send').className = "ph ph-spinner ph-spin text-lg";
+        document.getElementById('text-send').innerText = "送信中...";
+      } else {
+        document.getElementById('icon-send').className = "ph ph-paper-plane-right text-lg";
+        document.getElementById('text-send').innerText = "結果を一括送信";
+      }
+    }
+
+    function renderReports() {
+      const container = document.getElementById('reports-container');
+      
+      if (reports.length === 0) {
+        container.innerHTML = `
+          <div class="bg-white border border-dashed border-slate-300 rounded-xl flex flex-col items-center justify-center p-12 text-slate-400 min-h-[400px]">
+            <i class="ph ph-file-text text-7xl mb-4 opacity-30"></i>
+            <p class="text-lg">左側のエリアに報告書ファイルをドロップしてください。</p>
+          </div>
+        `;
+        return;
+      }
+
+      let html = '';
+      reports.forEach((report, index) => {
+        const d = report.data;
+        const charCount = d.content.replace(/\s+/g, '').length;
+        const countColor = charCount >= 300 ? 'text-green-600' : 'text-red-500';
+
+        // 判定結果パネルの生成
+        let resultHtml = '';
+        if (report.result) {
+          const r = report.result;
+          const statusBg = r.isAllPassed ? 'bg-green-500' : 'bg-red-500';
+          const statusText = r.isAllPassed ? '合 格' : '再提出';
+          
+          let itemsHtml = r.items.map(item => {
+            const icon = item.isValid ? '<i class="ph ph-check-circle text-green-500 shrink-0 mt-0.5 text-sm"></i>' : '<i class="ph ph-x-circle text-red-500 shrink-0 mt-0.5 text-sm"></i>';
+            const titleClass = item.isValid ? 'text-slate-600' : 'text-red-700 font-medium';
+            const suggestionHtml = !item.isValid ? `<p class="text-red-600 bg-red-100 p-1.5 rounded mt-0.5 text-[10px]">${item.suggestion}</p>` : '';
+            return `
+              <div class="text-xs">
+                <div class="flex items-start gap-1.5">
+                  ${icon}
+                  <div class="flex-1">
+                    <span class="${titleClass}">${item.title}</span>
+                    ${suggestionHtml}
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('');
+
+          resultHtml = `
+            <div class="absolute top-0 right-0 left-0 py-1.5 text-center text-sm font-bold text-white ${statusBg}">
+              ${statusText}
+            </div>
+            <div class="mt-8 space-y-2 overflow-y-auto max-h-[220px] pr-1">
+              ${itemsHtml}
+            </div>
+          `;
+        } else {
+          resultHtml = `
+            <div class="flex-1 flex flex-col items-center justify-center text-slate-400">
+              ${isEvaluating ? '<i class="ph ph-spinner ph-spin text-3xl mb-2"></i><span class="text-xs">判定待機中...</span>' : '<span class="text-xs">未判定</span>'}
+            </div>
+          `;
+        }
+
+        // HTML構築（onchangeでデータ更新）
+        html += `
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col md:flex-row">
+          
+          <div class="p-4 flex-1 border-b md:border-b-0 md:border-r border-slate-200">
+            <div class="flex justify-between items-center mb-3">
+              <h3 class="font-bold text-slate-800 flex items-center gap-2">
+                <span class="bg-slate-800 text-white text-xs px-2 py-0.5 rounded-full">${index + 1}</span>
+                ${escapeHtml(report.fileName)}
+              </h3>
+              <button onclick="removeReport('${report.id}')" class="text-slate-400 hover:text-red-500 p-1" title="削除">
+                <i class="ph ph-trash text-lg"></i>
+              </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 mb-3">
+              <div>
+                <label class="block text-[10px] text-slate-500 mb-0.5">事業所の名称</label>
+                <input type="text" value="${escapeHtml(d.companyName)}" onchange="updateReportData('${report.id}', 'companyName', this.value)" class="w-full p-1.5 text-sm border rounded focus:ring-1 outline-none" />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-500 mb-0.5">受講者氏名</label>
+                <input type="text" value="${escapeHtml(d.studentName)}" onchange="updateReportData('${report.id}', 'studentName', this.value)" class="w-full p-1.5 text-sm border rounded focus:ring-1 outline-none" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-3 mb-3">
+              <div class="col-span-2 flex items-end gap-1">
+                <div class="flex-1">
+                  <label class="block text-[10px] text-slate-500 mb-0.5">実施期間 (開始/終了)</label>
+                  <div class="flex gap-1">
+                    <input type="date" value="${escapeHtml(d.periodStart)}" onchange="updateReportData('${report.id}', 'periodStart', this.value)" class="w-full p-1.5 text-xs border rounded focus:ring-1 outline-none" />
+                    <input type="date" value="${escapeHtml(d.periodEnd)}" onchange="updateReportData('${report.id}', 'periodEnd', this.value)" class="w-full p-1.5 text-xs border rounded focus:ring-1 outline-none" />
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-500 mb-0.5">コース名称</label>
+                <input type="text" value="${escapeHtml(d.courseName)}" onchange="updateReportData('${report.id}', 'courseName', this.value)" class="w-full p-1.5 text-xs border rounded focus:ring-1 outline-none" />
+              </div>
+            </div>
+
+            <div>
+              <div class="flex justify-between items-end mb-0.5">
+                <label class="block text-[10px] text-slate-500">内容（学んだこと、今後の活かし方）</label>
+                <span class="text-[10px] font-mono ${countColor}">
+                  ${charCount} / 300文字
+                </span>
+              </div>
+              <textarea 
+                onchange="updateReportData('${report.id}', 'content', this.value)" 
+                rows="3" 
+                class="w-full p-2 text-xs border rounded focus:ring-1 outline-none resize-y"
+              >${escapeHtml(d.content)}</textarea>
+            </div>
+          </div>
+
+          <div class="p-4 w-full md:w-80 bg-slate-50 flex flex-col relative min-h-[150px]">
+            ${resultHtml}
+          </div>
+
+        </div>
+        `;
+      });
+
+      container.innerHTML = html;
+    }
+
+    // ==========================================
+    // Gemini API & 判定ロジック
+    // ==========================================
+    async function evaluateContentWithAI(content) {
+      if (!content || content.trim() === '') return null;
+      if (!apiKey) {
+        console.warn("APIキーが設定されていません。AI判定をスキップします。");
+        return { isSpecific: true, isNotGeneral: true, isNotAI: true, isNotJustOpinion: true }; // モック
+      }
+
+      const prompt = `
+      以下の研修報告書の「学んだこと、今後の活かし方」の内容を評価してください。
+      あなたは厳格な審査員です。以下の基準に沿って判定し、JSON形式で結果を返してください。
+
+      【審査基準】
+      1. 具体性 (isSpecific): 「一般的に生成AIはどのような活用が可能か」ではなく、「自身の業務に具体的にどう活かすのか」が明確に記載されているか。
+      2. 一般的でないか (isNotGeneral): 辞書的な一般的な説明に終始していないか。
+      3. AI生成でないか (isNotAI): 主語が受講者自身であり、AIに書かせたような不自然な文脈（例：主語がAIになっている等）がないか。
+      4. 感想文でないか (isNotJustOpinion): 単なる研修の感想や意見ではなく、実務への活かし方に焦点が当たっているか。
+
+      【入力テキスト】
+      ${content}
+      `;
+
+      const payload = {
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: "OBJECT",
+            properties: {
+              isSpecific: { type: "BOOLEAN" },
+              isNotGeneral: { type: "BOOLEAN" },
+              isNotAI: { type: "BOOLEAN" },
+              isNotJustOpinion: { type: "BOOLEAN" }
+            }
+          }
+        }
+      };
+
+      try {
+        let response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        
+        if (!response.ok) throw new Error('API Error');
+        const data = await response.json();
+        const textResult = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (textResult) return JSON.parse(textResult);
+        return null;
+      } catch (error) {
+        console.error("Gemini API Error:", error);
+        return null;
+      }
+    }
+
+    async function evaluateReport(reportData) {
+      const newResults = [];
+      let allNgDetails = [];
+      let allNgSuggestions = [];
+
+      // 1. 事業所の名称
+      const isCompanyValid = reportData.companyName.trim() !== '';
+      if (!isCompanyValid) {
+        allNgDetails.push('事業所の名称が空欄');
+        allNgSuggestions.push('事業所の名称を入力してください');
+      }
+      newResults.push({ id: 1, title: '事業所の名称', isValid: isCompanyValid, suggestion: isCompanyValid ? '' : '空欄です。' });
+
+      // 2. 受講者氏名
+      const isStudentValid = reportData.studentName.trim() !== '';
+      if (!isStudentValid) {
+        allNgDetails.push('受講者氏名が空欄');
+        allNgSuggestions.push('受講者氏名を入力してください');
+      }
+      newResults.push({ id: 2, title: '受講者氏名', isValid: isStudentValid, suggestion: isStudentValid ? '' : '空欄です。' });
+
+      // 3. 訓練の実施期間
+      const startObj = new Date(reportData.periodStart);
+      const endObj = new Date(reportData.periodEnd);
+      const targetStartObj = new Date(config.targetPeriodStart);
+      const targetEndObj = new Date(config.targetPeriodEnd);
+      
+      let isPeriodValid = false;
+      let periodSuggestion = '未入力です。';
+      if (reportData.periodStart && reportData.periodEnd) {
+        if (startObj >= targetStartObj && endObj <= targetEndObj) {
+           isPeriodValid = true;
+           periodSuggestion = '';
+        } else {
+           periodSuggestion = `指定期間外（${config.targetPeriodStart} ～ ${config.targetPeriodEnd}）です。`;
+           allNgDetails.push('訓練の実施期間が指定の期間外');
+           allNgSuggestions.push(`期間を ${config.targetPeriodStart} ～ ${config.targetPeriodEnd} の範囲で入力してください`);
+        }
+      } else {
+        allNgDetails.push('訓練の実施期間が未入力');
+        allNgSuggestions.push('訓練の実施期間を入力してください');
+      }
+      newResults.push({ id: 3, title: '訓練の実施期間', isValid: isPeriodValid, suggestion: periodSuggestion });
+
+      // 4. 訓練の実施場所
+      const isLocationValid = reportData.location.trim() !== '';
+      if (!isLocationValid) {
+        allNgDetails.push('訓練の実施場所が空欄');
+        allNgSuggestions.push('訓練の実施場所を入力してください');
+      }
+      newResults.push({ id: 4, title: '訓練の実施場所', isValid: isLocationValid, suggestion: isLocationValid ? '' : '空欄です。' });
+
+      // 5. 訓練コースの名称
+      const isCourseValid = reportData.courseName.trim() === config.targetCourseName.trim();
+      if (!isCourseValid) {
+        allNgDetails.push('訓練コースの名称が指定と異なる');
+        allNgSuggestions.push(`コース名称を「${config.targetCourseName}」に修正してください`);
+      }
+      newResults.push({ id: 5, title: '訓練コースの名称', isValid: isCourseValid, suggestion: isCourseValid ? '' : `指定名称「${config.targetCourseName}」と不一致。` });
+
+      // 6. 内容のチェック
+      const content = reportData.content;
+      const charCount = content.replace(/\s+/g, '').length;
+      const isLengthValid = charCount >= 300;
+      const hasAsterisk = /\*/.test(content);
+      
+      let contentValid = true;
+      let contentSuggestions = [];
+      let checkContentQuality = '〇';
+
+      if (!isLengthValid) {
+        contentValid = false;
+        contentSuggestions.push(`文字数不足（現在 ${charCount}文字）。`);
+        allNgDetails.push(`文字数が不足（${charCount}文字）`);
+        allNgSuggestions.push('内容は300文字以上で記述してください');
+      }
+
+      if (hasAsterisk) {
+        contentValid = false;
+        checkContentQuality = '✖';
+        contentSuggestions.push('「*」などの記号が含まれています。');
+        allNgDetails.push('「*」などの記号が含まれている（AI生成の疑い）');
+        allNgSuggestions.push('生成AIの出力をそのまま貼り付けず、ご自身の言葉を添えて記入してください。');
+      }
+
+      if (content.trim() !== '') {
+        const aiResult = await evaluateContentWithAI(content);
+        if (aiResult) {
+          if (!aiResult.isSpecific || !aiResult.isNotGeneral) {
+             contentValid = false;
+             checkContentQuality = '✖';
+             contentSuggestions.push('具体性がない、または一般的な説明に終始しています。');
+             allNgDetails.push('内容の活かし方に具体性がない／一般的な説明になっている');
+             allNgSuggestions.push('「一般的に生成AIはどのような活用が可能か」ではなく、「ご自身の業務に具体的にどう活かすのか」が分かるように記入してください。');
+          }
+          if (!aiResult.isNotAI) {
+             contentValid = false;
+             checkContentQuality = '✖';
+             contentSuggestions.push('主語が受講者自身でないなど、AI出力の特徴があります。');
+             allNgDetails.push('主語が受講者ではないなど、生成AIに書かせている特徴がある');
+             allNgSuggestions.push('主語は受講者様とし、普段の実務にどう活かすかご自身の言葉で記述してください。');
+          }
+          if (!aiResult.isNotJustOpinion) {
+             contentValid = false;
+             checkContentQuality = '✖';
+             contentSuggestions.push('単なる感想文・意見文になっています。');
+             allNgDetails.push('単なる感想文、意見文になっている');
+             allNgSuggestions.push('研修についての感想ではなく、研修でできるようになったことや今後どう生かすか（具体例）に焦点を当てて記述してください。');
+          }
+        }
+      } else {
+         contentValid = false;
+         checkContentQuality = '✖';
+         contentSuggestions.push('空欄です。');
+         allNgDetails.push('内容が空欄');
+         allNgSuggestions.push('内容（学んだこと、今後の活かし方）を記述してください');
+      }
+
+      newResults.push({ id: 6, title: '内容（学んだこと等）', isValid: contentValid, suggestion: contentValid ? '' : contentSuggestions.join(' ') });
+
+      const isAllPassed = newResults.every(r => r.isValid);
+
+      const exportData = {
+        charCount: charCount,
+        checkCompany: isCompanyValid ? '〇' : '✖',
+        checkStudent: isStudentValid ? '〇' : '✖',
+        checkPeriod: isPeriodValid ? '〇' : '✖',
+        checkLocation: isLocationValid ? '〇' : '✖',
+        checkCourse: isCourseValid ? '〇' : '✖',
+        checkContentLength: isLengthValid ? '〇' : '✖',
+        checkContentQuality: checkContentQuality,
+        ngDetails: allNgDetails.join('\n'),
+        ngSuggestions: allNgSuggestions.join('\n')
+      };
+
+      return { isAllPassed, items: newResults, exportData: exportData };
+    }
+
+    async function handleEvaluateAll() {
+      if (reports.length === 0) return;
+      isEvaluating = true;
+      updateActionButtons();
+      renderReports(); // 待機中UI表示
+
+      for (let i = 0; i < reports.length; i++) {
+        const result = await evaluateReport(reports[i].data);
+        reports[i].result = result;
+        renderReports(); // 1件終わるごとに画面更新
+      }
+
+      isEvaluating = false;
+      updateActionButtons();
+    }
+
+    // ==========================================
+    // GASへ送信 (JSONP形式)
+    // ==========================================
+    function handleSubmitAllToSpreadsheet() {
+      if (!config.gasWebhookUrl) {
+        alert("設定パネルからスプレッドシート連携用URL(GAS)を設定してください。");
+        return;
+      }
+
+      const evaluatedReports = reports.filter(r => r.result !== null);
+      if (evaluatedReports.length === 0) {
+        alert("送信する判定結果がありません。先に判定を実行してください。");
+        return;
+      }
+
+      isSending = true;
+      updateActionButtons();
+      
+      const payloads = evaluatedReports.map(r => {
+        let periodText = '';
+        if (r.data.periodStart || r.data.periodEnd) {
+          periodText = `${r.data.periodStart} ～ ${r.data.periodEnd}`;
+        }
+
+        return {
+          colA_ReportName: r.fileName || '',
+          colB_CompanyName: r.data.companyName || '',
+          colC_StudentName: r.data.studentName || '',
+          colD_Period: periodText,
+          colE_Location: r.data.location || '',
+          colF_CourseName: r.data.courseName || '',
+          colG_ResultStatus: r.result.isAllPassed ? "合格" : "再提出",
+          colH_CharCount: r.result.exportData.charCount,
+          colI_CheckCompany: r.result.exportData.checkCompany,
+          colJ_CheckStudent: r.result.exportData.checkStudent,
+          colK_CheckPeriod: r.result.exportData.checkPeriod,
+          colL_CheckLocation: r.result.exportData.checkLocation,
+          colM_CheckCourse: r.result.exportData.checkCourse,
+          colN_CheckContentLength: r.result.exportData.checkContentLength,
+          colO_CheckContentQuality: r.result.exportData.checkContentQuality,
+          colP_NgDetails: r.result.exportData.ngDetails,
+          colQ_NgSuggestions: r.result.exportData.ngSuggestions
+        };
+      });
+
+      try {
+          const script = document.createElement('script');
+          script.src = `${config.gasWebhookUrl}?data=${encodeURIComponent(JSON.stringify(payloads))}&callback=handleGasResponse`;
+          document.body.appendChild(script);
+
+          // タイムアウト設定
+          setTimeout(() => {
+             if(isSending){
+                 isSending = false;
+                 updateActionButtons();
+                 alert("送信リクエストを行いました。（スプレッドシートを確認してください）");
+             }
+          }, 8000);
+
+      } catch(e) {
+          console.error(e);
+          isSending = false;
+          updateActionButtons();
+          alert("送信処理中にエラーが発生しました。");
+      }
+
+      window.handleGasResponse = function(response) {
+         isSending = false;
+         updateActionButtons();
+         if(response && response.status === 'success'){
+             alert(`${payloads.length}件のデータをスプレッドシートへ正常に送信しました！`);
+         } else {
+             alert("送信は完了しましたが、GAS側からエラーが返されました: " + (response.error || "不明なエラー"));
+         }
+      };
+    }
+
+  </script>
+</body>
+</html>
