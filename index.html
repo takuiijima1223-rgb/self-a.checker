@@ -617,23 +617,24 @@ function processRequest(e) {
       }
 
       const prompt = `
-      以下の研修報告書の「学んだこと、今後の活かし方」の内容を評価してください。
-      あなたは厳格な審査員です。以下の基準に沿って判定し、JSON形式で結果を返してください。
+      以下の研修報告書の「学んだこと、今後の活かし方」の内容を厳密に評価してください。
+      あなたは非常に厳しい審査員です。少しでも以下のNG基準に該当する場合は、厳しく False と判定してください。
 
-      【審査基準】
-      1. 具体性 (isSpecific): 「一般的に生成AIはどのような活用が可能か」ではなく、「自身の業務に具体的にどう活かすのか」が明確に記載されているか。
-      2. 一般的でないか (isNotGeneral): 辞書的な一般的な説明に終始していないか。
-      3. AI生成でないか (isNotAI): 主語が受講者自身であり、AIに書かせたような不自然な文脈（例：主語がAIになっている等）がないか。
-      4. 感想文でないか (isNotJustOpinion): 単なる研修の感想や意見ではなく、実務への活かし方に焦点が当たっているか。
-
-      【入力テキスト】
+      【評価対象テキスト】
       ${content}
+
+      【判定基準（厳格に判定すること）】
+      1. 具体性 (isSpecific): 「一般的に生成AIはどのような活用が可能か」ではなく、「受講者自身の業務に具体的にどう活かすのか」が明確に記載されているか。（自身の業務内容や適用シーンの記載がない場合はFalse）
+      2. 一般的ではないか (isNotGeneral): 生成AIの一般的な機能説明や辞書的な解説に終始していないか。（一般的な説明になっている場合はFalse）
+      3. AI生成の特徴がないか (isNotAI): 主語が「生成AIは〜」となっており受講者自身でなかったり、AIが書いたような不自然な文脈がないか。（AIが生成した疑いが強い場合はFalse）
+      4. 感想文ではないか (isNotJustOpinion): 単なる研修の感想文や意見文（「面白かった」「勉強になった」等）になっておらず、実務への活かし方に焦点が当たっているか。（感想に留まっている場合はFalse）
       `;
 
       const payload = {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           responseMimeType: "application/json",
+          temperature: 0.1, // 判定のブレを防ぐためにTemperatureを低く設定
           responseSchema: {
             type: "OBJECT",
             properties: {
@@ -728,7 +729,7 @@ function processRequest(e) {
       const content = reportData.content;
       const charCount = content.replace(/\s+/g, '').length;
       const isLengthValid = charCount >= 300;
-      const hasAsterisk = /\*/.test(content);
+      const hasAsterisk = /\*/.test(content); // アスタリスク等記号のチェック
       
       let contentValid = true;
       let contentSuggestions = [];
@@ -745,33 +746,40 @@ function processRequest(e) {
         contentValid = false;
         checkContentQuality = '✖';
         contentSuggestions.push('「*」などの記号が含まれています。');
-        allNgDetails.push('「*」などの記号が含まれている（AI生成の疑い）');
-        allNgSuggestions.push('生成AIの出力をそのまま貼り付けず、ご自身の言葉を添えて記入してください。');
+        allNgDetails.push('*などの記号が入っている');
+        allNgSuggestions.push('生成AIに書いてもらったものをそのまま貼り付けるのではなく、ご自身の言葉を添えて記入してください。\nあくまで主語は受講者様であり、普段どんな実務があって、生成AIをどう実務に活かすのか、読んだ人に伝わるように記述いただければと思います。');
       }
 
       if (content.trim() !== '') {
         const aiResult = await evaluateContentWithAI(content);
         if (aiResult) {
-          if (!aiResult.isSpecific || !aiResult.isNotGeneral) {
+          if (!aiResult.isSpecific) {
              contentValid = false;
              checkContentQuality = '✖';
-             contentSuggestions.push('具体性がない、または一般的な説明に終始しています。');
-             allNgDetails.push('内容の活かし方に具体性がない／一般的な説明になっている');
-             allNgSuggestions.push('「一般的に生成AIはどのような活用が可能か」ではなく、「ご自身の業務に具体的にどう活かすのか」が分かるように記入してください。');
+             contentSuggestions.push('内容の活かし方に具体性がありません。');
+             allNgDetails.push('内容の活かし方に具体性がない');
+             allNgSuggestions.push('「一般的に生成AIはどのような活用が可能か」ではなく、「ご自身の業務に具体的にどう活かすのか」が、分かるように記入してください。');
+          }
+          if (!aiResult.isNotGeneral) {
+             contentValid = false;
+             checkContentQuality = '✖';
+             contentSuggestions.push('一般的な活かし方の説明になっています。');
+             allNgDetails.push('一般的な活かし方の説明になっている');
+             allNgSuggestions.push('「一般的に生成AIはどのような活用が可能か」ではなく、「ご自身の業務に具体的にどう活かすのか」が、分かるように記入してください。');
           }
           if (!aiResult.isNotAI) {
              contentValid = false;
              checkContentQuality = '✖';
-             contentSuggestions.push('主語が受講者自身でないなど、AI出力の特徴があります。');
-             allNgDetails.push('主語が受講者ではないなど、生成AIに書かせている特徴がある');
-             allNgSuggestions.push('主語は受講者様とし、普段の実務にどう活かすかご自身の言葉で記述してください。');
+             contentSuggestions.push('内容を生成AIに書かせている特徴があります。');
+             allNgDetails.push('内容を生成AIに書かせている（特徴）主語が受講者ではなく生成AIになっている');
+             allNgSuggestions.push('生成AIに書いてもらったものをそのまま貼り付けるのではなく、ご自身の言葉を添えて記入してください。');
           }
           if (!aiResult.isNotJustOpinion) {
              contentValid = false;
              checkContentQuality = '✖';
-             contentSuggestions.push('単なる感想文・意見文になっています。');
+             contentSuggestions.push('単なる感想文、意見文になっています。');
              allNgDetails.push('単なる感想文、意見文になっている');
-             allNgSuggestions.push('研修についての感想ではなく、研修でできるようになったことや今後どう生かすか（具体例）に焦点を当てて記述してください。');
+             allNgSuggestions.push('「内容（学んだこと、今後の活かし方）」は、研修でできるようになったことや今後どう生かすか（具体例をあげる）に焦点を当ててお書きいただくものになります。研修についての感想や意見は不要です。');
           }
         }
       } else {
@@ -782,7 +790,7 @@ function processRequest(e) {
          allNgSuggestions.push('内容（学んだこと、今後の活かし方）を記述してください');
       }
 
-      newResults.push({ id: 6, title: '内容（学んだこと等）', isValid: contentValid, suggestion: contentValid ? '' : contentSuggestions.join(' ') });
+      newResults.push({ id: 6, title: '内容（学んだこと等）', isValid: contentValid, suggestion: contentValid ? '' : contentSuggestions.join('\n') });
 
       const isAllPassed = newResults.every(r => r.isValid);
 
