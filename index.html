@@ -508,7 +508,7 @@ function processRequest(e) {
           let itemsHtml = r.items.map(item => {
             const icon = item.isValid ? '<i class="ph ph-check-circle text-green-500 shrink-0 mt-0.5 text-sm"></i>' : '<i class="ph ph-x-circle text-red-500 shrink-0 mt-0.5 text-sm"></i>';
             const titleClass = item.isValid ? 'text-slate-600' : 'text-red-700 font-medium';
-            const suggestionHtml = !item.isValid ? `<p class="text-red-600 bg-red-100 p-1.5 rounded mt-0.5 text-[10px]">${item.suggestion}</p>` : '';
+            const suggestionHtml = !item.isValid ? `<p class="text-red-600 bg-red-100 p-1.5 rounded mt-0.5 text-[10px] whitespace-pre-wrap">${item.suggestion}</p>` : '';
             return `
               <div class="text-xs">
                 <div class="flex items-start gap-1.5">
@@ -617,32 +617,40 @@ function processRequest(e) {
       }
 
       const prompt = `
-      以下の研修報告書の「学んだこと、今後の活かし方」の内容を厳密に評価してください。
-      あなたは非常に厳しい審査員です。少しでも以下のNG基準に該当する場合は、厳しく False と判定してください。
+      あなたは非常に厳格な研修報告書の審査員です。
+      以下の研修報告書の「学んだこと、今後の活かし方」を読み、以下の4つの基準で厳しく評価してください。
+      少しでも基準を満たさない場合や、甘く評価すべきか迷う場合は、必ず「false」としてください。
 
       【評価対象テキスト】
+      """
       ${content}
+      """
 
-      【判定基準（厳格に判定すること）】
-      1. 具体性 (isSpecific): 「一般的に生成AIはどのような活用が可能か」ではなく、「受講者自身の業務に具体的にどう活かすのか」が明確に記載されているか。（自身の業務内容や適用シーンの記載がない場合はFalse）
-      2. 一般的ではないか (isNotGeneral): 生成AIの一般的な機能説明や辞書的な解説に終始していないか。（一般的な説明になっている場合はFalse）
-      3. AI生成の特徴がないか (isNotAI): 主語が「生成AIは〜」となっており受講者自身でなかったり、AIが書いたような不自然な文脈がないか。（AIが生成した疑いが強い場合はFalse）
-      4. 感想文ではないか (isNotJustOpinion): 単なる研修の感想文や意見文（「面白かった」「勉強になった」等）になっておらず、実務への活かし方に焦点が当たっているか。（感想に留まっている場合はFalse）
+      【判定基準（厳格にチェックすること）】
+      1. 具体性 (isSpecific): 受講者自身の【具体的な業務内容】と【どう活かすかの具体的なシーン】の両方が明確に書かれていますか？「業務に活かしたい」「効率化したい」「資料作成に使いたい」などの曖昧な表現のみの場合は「false」。
+      2. 一般的ではないか (isNotGeneral): 生成AIの一般的な機能説明（例：「文章作成ができる」「要約ができる」「業務効率化に繋がる」等）だけで終わっていませんか？ 一般論に終始している場合は「false」。
+      3. AI生成の特徴がないか (isNotAI): AIが生成したような不自然な文章ではありませんか？「〜が重要です」「結論として」「生成AIは〜」などAI特有の言い回しや、主語が受講者（私）ではない場合は「false」。
+      4. 感想文ではないか (isNotJustOpinion): 「面白かった」「勉強になった」「理解が深まった」「今後活用していきたいと思う」といった単なる感想文・意見文で終わっていませんか？ 実務での具体的な活用行動が記載されていない感想文は「false」。
       `;
 
       const payload = {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           responseMimeType: "application/json",
-          temperature: 0.1, // 判定のブレを防ぐためにTemperatureを低く設定
+          temperature: 0.0, // 判定のブレをなくすため0に設定
           responseSchema: {
             type: "OBJECT",
             properties: {
-              isSpecific: { type: "BOOLEAN" },
-              isNotGeneral: { type: "BOOLEAN" },
-              isNotAI: { type: "BOOLEAN" },
-              isNotJustOpinion: { type: "BOOLEAN" }
-            }
+              reasoning: { 
+                type: "STRING", 
+                description: "判定の根拠をステップバイステップで詳細に分析し、なぜfalseになる項目があるのか（あるいは全てtrueなのか）を説明してください。" 
+              },
+              isSpecific: { type: "BOOLEAN", description: "具体的な自身の業務への適用が書かれていればtrue、曖昧ならfalse" },
+              isNotGeneral: { type: "BOOLEAN", description: "一般的なAIの説明になっていなければtrue、一般論ならfalse" },
+              isNotAI: { type: "BOOLEAN", description: "AI生成の疑いがなければtrue、AIっぽいならfalse" },
+              isNotJustOpinion: { type: "BOOLEAN", description: "感想文でなければtrue、単なる感想・意見文ならfalse" }
+            },
+            required: ["reasoning", "isSpecific", "isNotGeneral", "isNotAI", "isNotJustOpinion"]
           }
         }
       };
