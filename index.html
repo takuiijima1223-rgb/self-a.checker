@@ -613,32 +613,37 @@ function processRequest(e) {
       if (!content || content.trim() === '') return null;
       if (!apiKey) {
         console.warn("APIキーが設定されていません。AI判定をスキップします。");
-        // APIキーがない場合のモックを返す（全てNGなし）
-        return { isLackingSpecificity: false, isGeneralExplanation: false, isAiGenerated: false, isImpressionOrOpinion: false };
+        return null;
       }
 
-      // プロンプトを「NG（ダメな理由）を見つけるタスク」に変更
+      // プロンプトを超厳密な「NG（ダメな理由）を見つけるタスク」に変更
       const prompt = `
-      あなたは、厚生労働省の「人材開発支援助成金」申請時に提出される『eラーニング訓練実施結果報告書』を厳密に粗探しするプロの審査員です。
-      以下の「学んだこと、今後の活かし方」のテキストを読み、少しでも「助成金の報告書として不適切な表現（感想、要望、曖昧さ、一般論）」が含まれていないか粗探しをし、問題があれば「true (問題あり)」として判定してください。
+      【超厳格審査モード】
+      あなたは、国の助成金（人材開発支援助成金）申請書類の極めて厳しい監査官です。
+      以下の「学んだこと、今後の活かし方」の記述が、助成金の報告書として少しでも不適切な内容を含んでいないか、粗探しを行ってください。
+      少しでも（1単語でも）NG基準に該当すれば、容赦なく該当フラグを「true（NG）」と判定してください。
 
       【評価対象テキスト】
       """
       ${content}
       """
 
-      【NG判定基準（該当する場合は true にしてください）】
-      1. isLackingSpecificity (具体性の欠如・曖昧な表現):
-         - 「とりあえず操作してみようと思った」「どう活かしてよいか分からず」「業務に活かしたい」「これから考えたい」など、適用する具体的な実務内容が欠如しており、曖昧な展望しかない場合は true にしてください。
+      【NG判定のルール（一つでも当てはまれば該当項目を必ず true にすること）】
 
-      2. isGeneralExplanation (一般的な説明に終始):
-         - 「一般的に生成AIはどのような活用が可能か」というような、自身の業務への落とし込みがない一般的なAIの機能解説になっている場合は true にしてください。
+      1. isLackingSpecificity (具体性がない・曖昧):
+      - 自身の具体的な実務（例：経理の請求書処理、営業の提案書作成など）の記載がない場合。
+      - 「どう活かしてよいか分からず」「とりあえず操作してみようかと思った」「これから考えたい」「業務に活かしたい」といった、具体的な活用計画がない曖昧な表現が含まれる場合は true。
 
-      3. isAiGenerated (AI生成の疑い):
-         - 主語が受講者自身ではなく「生成AI」になっていたり、「結論として」「〜が重要です」などの不自然な言い回しがある場合は true にしてください。
+      2. isGeneralExplanation (一般的な説明):
+      - 「一般的に生成AIは文章作成ができる」など、自身の業務への適用ではなく、一般的なAIの機能説明になっている場合は true。
 
-      4. isImpressionOrOpinion (単なる感想・意見・不満・要望):
-         - 「今回の研修はとても難しく感じました」「専門的な言葉も理解できず」「〜してほしいです」「勉強になった」「理解が深まった」など、研修に対する感想、不満、要望、意見が少しでも含まれている場合は、実務のことが書かれていても絶対に true にしてください。
+      3. isAiGenerated (AIによる生成疑い):
+      - 主語が受講者自身ではなく「生成AI」になっている場合。
+      - 「結論として」「〜が重要です」などのAI特有の言い回しがある場合は true。
+
+      4. isImpressionOrOpinion (感想・要望・不満・意見):
+      - 「今回の研修はとても難しく感じました」「専門的な言葉も理解できず」「〜作成してほしいです」「勉強になった」「理解が深まった」など、研修に対する個人的な感想・不満・要望・意見が1文字でも含まれていれば絶対に true。
+      - 助成金の報告書には実務での活用行動のみを記載すべきであり、感想や要望の記載は一切許されません。
       `;
 
       const payload = {
@@ -653,10 +658,10 @@ function processRequest(e) {
                 type: "STRING", 
                 description: "判定の根拠をステップバイステップで詳細に分析してください。「感想が含まれているか」「具体的な業務への適用が曖昧か」を厳しくチェックした理由を書いてください。" 
               },
-              isLackingSpecificity: { type: "BOOLEAN", description: "曖昧な表現や具体性の欠如があれば true、明確なら false" },
-              isGeneralExplanation: { type: "BOOLEAN", description: "一般的な説明に終始していれば true、自身の業務に落とし込まれていれば false" },
-              isAiGenerated: { type: "BOOLEAN", description: "AI生成の疑いがあれば true、自身の言葉なら false" },
-              isImpressionOrOpinion: { type: "BOOLEAN", description: "感想、意見、不満、要望が少しでも含まれていれば絶対に true、具体的な活用行動のみなら false" }
+              isLackingSpecificity: { type: "BOOLEAN", description: "【NGならtrue】具体的な業務や活用方法がない、または「どう活かしてよいか分からない」「とりあえず」などの曖昧な表現がある場合はtrue" },
+              isGeneralExplanation: { type: "BOOLEAN", description: "【NGならtrue】一般的なAIの説明に終始している場合はtrue" },
+              isAiGenerated: { type: "BOOLEAN", description: "【NGならtrue】AIが生成したような不自然な文章や主語の場合はtrue" },
+              isImpressionOrOpinion: { type: "BOOLEAN", description: "【NGならtrue】「難しかった」「〜してほしい」「勉強になった」等の感想・不満・要望が少しでも含まれていれば絶対にtrue" }
             },
             required: ["reasoning", "isLackingSpecificity", "isGeneralExplanation", "isAiGenerated", "isImpressionOrOpinion"]
           }
@@ -673,7 +678,12 @@ function processRequest(e) {
         if (!response.ok) throw new Error('API Error');
         const data = await response.json();
         const textResult = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (textResult) return JSON.parse(textResult);
+        
+        if (textResult) {
+          // JSONのコードブロック（```json ... ```）が含まれる場合のパースエラーを回避
+          const jsonStr = textResult.replace(/```json/g, '').replace(/```/g, '').trim();
+          return JSON.parse(jsonStr);
+        }
         return null;
       } catch (error) {
         console.error("Gemini API Error:", error);
@@ -798,6 +808,13 @@ function processRequest(e) {
              allNgDetails.push('単なる感想文、意見文になっている');
              allNgSuggestions.push('「内容（学んだこと、今後の活かし方）」は、研修でできるようになったことや今後どう生かすか（具体例をあげる）に焦点を当ててお書きいただくものになります。研修についての感想や意見は不要です。');
           }
+        } else {
+           // APIエラー、API未設定、JSONパースエラー時などにココを通る
+           contentValid = false;
+           checkContentQuality = '✖';
+           contentSuggestions.push('AIによる判定が実行できませんでした。（APIキーの設定や通信状況を確認してください）');
+           allNgDetails.push('AI判定エラー');
+           allNgSuggestions.push('APIキーが正しく設定されていないか、通信エラーが発生しました。設定をご確認ください。');
         }
       } else {
          contentValid = false;
