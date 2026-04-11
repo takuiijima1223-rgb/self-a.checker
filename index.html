@@ -1,4 +1,4 @@
-
+<!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
@@ -819,7 +819,7 @@ function processRequest(e) {
     }
 
     // ==========================================
-    // GASへ送信 (JSONP形式)
+    // GASへ送信 (URL文字数制限を回避するためのHidden Form POST方式)
     // ==========================================
     function handleSubmitAllToSpreadsheet() {
       if (!config.gasWebhookUrl) {
@@ -863,19 +863,57 @@ function processRequest(e) {
         };
       });
 
-      try {
-          const script = document.createElement('script');
-          script.src = `${config.gasWebhookUrl}?data=${encodeURIComponent(JSON.stringify(payloads))}&callback=handleGasResponse`;
-          document.body.appendChild(script);
+      // --- URL文字数制限を回避するための POST 送信ハック ---
+      const iframeName = 'hidden_iframe_for_gas';
+      let iframe = document.getElementById(iframeName);
+      if (!iframe) {
+        iframe = document.createElement('iframe');
+        iframe.name = iframeName;
+        iframe.id = iframeName;
+        iframe.style.display = 'none';
+        document.body.appendChild(iframe);
+      }
 
-          // タイムアウト設定
-          setTimeout(() => {
-             if(isSending){
-                 isSending = false;
-                 updateActionButtons();
-                 alert("送信リクエストを行いました。（スプレッドシートを確認してください）");
-             }
-          }, 8000);
+      const formId = 'hidden_form_for_gas';
+      let form = document.getElementById(formId);
+      if (!form) {
+        form = document.createElement('form');
+        form.id = formId;
+        form.method = 'POST';
+        form.target = iframeName; // 結果を非表示のiframeで受け取る
+        document.body.appendChild(form);
+      }
+
+      form.action = config.gasWebhookUrl;
+      form.innerHTML = ''; // 既存のinputをクリア
+
+      // 送信データをhiddenフィールドにセット
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = 'data';
+      input.value = JSON.stringify(payloads);
+      form.appendChild(input);
+
+      // iframeの読み込みが完了したら送信完了とみなす
+      iframe.onload = function() {
+         if (isSending) {
+           isSending = false;
+           updateActionButtons();
+           alert(`${payloads.length}件のデータをスプレッドシートへ送信リクエストしました！\n（スプレッドシートを開いてデータが追加されているかご確認ください）`);
+         }
+      };
+
+      try {
+        form.submit();
+        
+        // 念のため長引いた場合のタイムアウト
+        setTimeout(() => {
+           if(isSending){
+               isSending = false;
+               updateActionButtons();
+               alert("送信処理の完了通知が遅れています。スプレッドシートにデータが反映されているか確認してください。");
+           }
+        }, 8000);
 
       } catch(e) {
           console.error(e);
@@ -883,16 +921,6 @@ function processRequest(e) {
           updateActionButtons();
           alert("送信処理中にエラーが発生しました。");
       }
-
-      window.handleGasResponse = function(response) {
-         isSending = false;
-         updateActionButtons();
-         if(response && response.status === 'success'){
-             alert(`${payloads.length}件のデータをスプレッドシートへ正常に送信しました！`);
-         } else {
-             alert("送信は完了しましたが、GAS側からエラーが返されました: " + (response.error || "不明なエラー"));
-         }
-      };
     }
 
   </script>
