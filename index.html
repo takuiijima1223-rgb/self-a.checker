@@ -612,15 +612,13 @@ function processRequest(e) {
     async function evaluateContentWithAI(content) {
       if (!content || content.trim() === '') return null;
       if (!apiKey) {
-        console.warn("APIキーが設定されていません。AI判定をスキップします。");
-        return null;
+        return { error: true, message: 'APIキーが設定されていません。' };
       }
 
-      // プロンプトを超厳密な「NG（ダメな理由）を見つけるタスク」に変更
       const prompt = `
       【超厳格審査モード】
-      あなたは、国の助成金（人材開発支援助成金）申請書類の極めて厳しい監査官です。
-      以下の「学んだこと、今後の活かし方」の記述が、助成金の報告書として少しでも不適切な内容を含んでいないか、粗探しを行ってください。
+      あなたは、厚生労働省の人材開発支援助成金を申請する際に提出する「eラーニング訓練実施結果報告書」を厳格に評価するプロの審査官です。
+      以下の「学んだこと、今後の活かし方」の記述を、助成金申請の厳格な審査ガイドラインに照らし合わせてチェックしてください。
       少しでも（1単語でも）NG基準に該当すれば、容赦なく該当フラグを「true（NG）」と判定してください。
 
       【評価対象テキスト】
@@ -630,20 +628,21 @@ function processRequest(e) {
 
       【NG判定のルール（一つでも当てはまれば該当項目を必ず true にすること）】
 
-      1. isLackingSpecificity (具体性がない・曖昧):
-      - 自身の具体的な実務（例：経理の請求書処理、営業の提案書作成など）の記載がない場合。
-      - 「どう活かしてよいか分からず」「とりあえず操作してみようかと思った」「これから考えたい」「業務に活かしたい」といった、具体的な活用計画がない曖昧な表現が含まれる場合は true。
+      1. isLackingSpecificity (内容の活かし方に具体性がない):
+      - 自身の業務（普段どんな実務があるか）に具体的にどう活かすのかが書かれていない場合は true。
+      - 「どう活かしてよいか分からず」「とりあえず操作してみようかと思った」「これから考えたい」「業務に活かしたい」といった曖昧な表現が含まれる場合は true。
 
-      2. isGeneralExplanation (一般的な説明):
-      - 「一般的に生成AIは文章作成ができる」など、自身の業務への適用ではなく、一般的なAIの機能説明になっている場合は true。
+      2. isGeneralExplanation (一般的な活かし方の説明になっている):
+      - 「一般的に生成AIはどのような活用が可能か」という説明になっており、自身の具体的な業務への落とし込みがない場合は true。
 
-      3. isAiGenerated (AIによる生成疑い):
-      - 主語が受講者自身ではなく「生成AI」になっている場合。
-      - 「結論として」「〜が重要です」などのAI特有の言い回しがある場合は true。
+      3. isAiGenerated (内容を生成AIに書かせている特徴がある):
+      - 生成AIに書いてもらったものをそのまま貼り付けた特徴がある場合（主語が受講者ではなく生成AIになっている、「結論として」「〜が重要です」などのAI特有の言い回しがある、*などの記号が入っている等）は true。
+      - ご自身の言葉で普段の実務について記述されていない場合は true。
 
-      4. isImpressionOrOpinion (感想・要望・不満・意見):
+      4. isImpressionOrOpinion (単なる感想文、意見文になっている):
+      - 「研修についての感想や意見」は不要です。
       - 「今回の研修はとても難しく感じました」「専門的な言葉も理解できず」「〜作成してほしいです」「勉強になった」「理解が深まった」など、研修に対する個人的な感想・不満・要望・意見が1文字でも含まれていれば絶対に true。
-      - 助成金の報告書には実務での活用行動のみを記載すべきであり、感想や要望の記載は一切許されません。
+      - 研修でできるようになったことや今後どう生かすか（具体例をあげる）に焦点が当たっていない場合は true。
       `;
 
       const payload = {
@@ -669,25 +668,25 @@ function processRequest(e) {
       };
 
       try {
-        let response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+        // ★通信エラーを減らすため、安定した gemini-2.0-flash モデルに変更
+        let response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
         
-        if (!response.ok) throw new Error('API Error');
+        if (!response.ok) throw new Error('API Error: ' + response.status);
         const data = await response.json();
         const textResult = data.candidates?.[0]?.content?.parts?.[0]?.text;
         
         if (textResult) {
-          // JSONのコードブロック（```json ... ```）が含まれる場合のパースエラーを回避
           const jsonStr = textResult.replace(/```json/g, '').replace(/```/g, '').trim();
           return JSON.parse(jsonStr);
         }
-        return null;
+        return { error: true, message: 'APIから正しいレスポンスが取得できませんでした。' };
       } catch (error) {
         console.error("Gemini API Error:", error);
-        return null;
+        return { error: true, message: error.message };
       }
     }
 
@@ -755,7 +754,7 @@ function processRequest(e) {
       const content = reportData.content;
       const charCount = content.replace(/\s+/g, '').length;
       const isLengthValid = charCount >= 300;
-      const hasAsterisk = /\*/.test(content); // アスタリスク等記号のチェック
+      const hasAsterisk = /\*/.test(content); 
       
       let contentValid = true;
       let contentSuggestions = [];
@@ -778,7 +777,8 @@ function processRequest(e) {
 
       if (content.trim() !== '') {
         const aiResult = await evaluateContentWithAI(content);
-        if (aiResult) {
+        
+        if (aiResult && !aiResult.error) {
           // aiResult は NG の場合に true が返ってくる
           if (aiResult.isLackingSpecificity) {
              contentValid = false;
@@ -809,12 +809,18 @@ function processRequest(e) {
              allNgSuggestions.push('「内容（学んだこと、今後の活かし方）」は、研修でできるようになったことや今後どう生かすか（具体例をあげる）に焦点を当ててお書きいただくものになります。研修についての感想や意見は不要です。');
           }
         } else {
-           // APIエラー、API未設定、JSONパースエラー時などにココを通る
+           // ★APIキー未設定、または通信エラーが発生した場合
            contentValid = false;
            checkContentQuality = '✖';
-           contentSuggestions.push('AIによる判定が実行できませんでした。（APIキーの設定や通信状況を確認してください）');
-           allNgDetails.push('AI判定エラー');
-           allNgSuggestions.push('APIキーが正しく設定されていないか、通信エラーが発生しました。設定をご確認ください。');
+           if (!apiKey) {
+              contentSuggestions.push('⚠️ AI判定が実行されませんでした。HTMLファイル内の `const apiKey = "";` にAPIキーを入力してください。');
+              allNgDetails.push('AI判定エラー（APIキー未設定）');
+              allNgSuggestions.push('HTMLファイルを開き、有効なAPIキーを設定してください。');
+           } else {
+              contentSuggestions.push(`⚠️ AI判定通信エラーが発生しました。（${aiResult ? aiResult.message : '詳細不明'}）`);
+              allNgDetails.push('AI判定通信エラー');
+              allNgSuggestions.push('APIキーが間違っているか、通信制限にかかっている可能性があります。コンソールをご確認ください。');
+           }
         }
       } else {
          contentValid = false;
