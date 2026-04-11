@@ -617,38 +617,49 @@ function processRequest(e) {
       }
 
       const prompt = `
-      あなたは非常に厳格な研修報告書の審査員です。
-      以下の研修報告書の「学んだこと、今後の活かし方」を読み、以下の4つの基準で厳しく評価してください。
-      少しでも基準を満たさない場合や、甘く評価すべきか迷う場合は、必ず「false」としてください。
+      あなたは研修報告書の審査を代行する、極めて厳格なAI審査員です。
+      以下の「学んだこと、今後の活かし方」のテキストを読み、4つの審査基準に従って合否（true/false）を判定してください。
+      ※【重要】少しでも疑わしい場合、具体性に欠ける場合、または単なる感想文や要望である場合は、絶対に「false」にしてください。
 
       【評価対象テキスト】
       """
       ${content}
       """
 
-      【判定基準（厳格にチェックすること）】
-      1. 具体性 (isSpecific): 受講者自身の【具体的な業務内容】と【どう活かすかの具体的なシーン】の両方が明確に書かれていますか？「業務に活かしたい」「効率化したい」「資料作成に使いたい」などの曖昧な表現のみの場合は「false」。
-      2. 一般的ではないか (isNotGeneral): 生成AIの一般的な機能説明（例：「文章作成ができる」「要約ができる」「業務効率化に繋がる」等）だけで終わっていませんか？ 一般論に終始している場合は「false」。
-      3. AI生成の特徴がないか (isNotAI): AIが生成したような不自然な文章ではありませんか？「〜が重要です」「結論として」「生成AIは〜」などAI特有の言い回しや、主語が受講者（私）ではない場合は「false」。
-      4. 感想文ではないか (isNotJustOpinion): 「面白かった」「勉強になった」「理解が深まった」「今後活用していきたいと思う」といった単なる感想文・意見文で終わっていませんか？ 実務での具体的な活用行動が記載されていない感想文は「false」。
+      【審査基準】
+      1. 具体性 (isSpecific): 
+         - OK(true): 自身の普段の実務（例：〇〇のデータ入力、××の資料作成など）が具体的に挙げられており、そこに生成AIをどう適用するかが明確に書かれている。
+         - NG(false): 業務内容が不明確。「業務に活かしたい」「とりあえず操作してみる」「これから考えたい」「どう活かしてよいか分からない」など、具体的な適用シーンがない場合はfalse。
+      
+      2. 一般的ではないか (isNotGeneral):
+         - OK(true): 「自身の業務にどう活かすか」という独自の視点で書かれている。
+         - NG(false): 「一般的に生成AIは〜のような活用が可能だ」「生成AIは業務効率化に役立つ」など、辞書的・一般的な解説に終始している。自身の業務への落とし込みがない場合はfalse。
+
+      3. AI生成の特徴がないか (isNotAI):
+         - OK(true): 受講者自身の言葉で書かれており、主語が受講者自身である。
+         - NG(false): 「〜が重要です」「結論として」「生成AIは〜」などAI出力特有の言い回しがある。主語が生成AIになっている。不自然な箇条書きなど、AI出力を貼り付けた疑いがある場合はfalse。
+
+      4. 感想文ではないか (isNotJustOpinion):
+         - OK(true): 研修でできるようになったことや、今後の「実務での具体的な活用例・行動」に焦点を当てて書かれている。
+         - NG(false): 「難しかった」「理解できなかった」「〜してほしい」「面白かった」「勉強になった」「〜と感じた」「〜と思った」など、研修に対する単なる感想、意見、要望になっている。実用的な活用内容が書かれていない感想文は絶対にfalse。
       `;
 
       const payload = {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           responseMimeType: "application/json",
-          temperature: 0.0, // 判定のブレをなくすため0に設定
+          temperature: 0.0,
           responseSchema: {
             type: "OBJECT",
             properties: {
               reasoning: { 
                 type: "STRING", 
-                description: "判定の根拠をステップバイステップで詳細に分析し、なぜfalseになる項目があるのか（あるいは全てtrueなのか）を説明してください。" 
+                description: "判定の根拠をステップバイステップで詳細に分析してください。特に「具体的な業務が書かれているか」「単なる感想や要望になっていないか」を厳しくチェックし、理由を記述してください。" 
               },
-              isSpecific: { type: "BOOLEAN", description: "具体的な自身の業務への適用が書かれていればtrue、曖昧ならfalse" },
-              isNotGeneral: { type: "BOOLEAN", description: "一般的なAIの説明になっていなければtrue、一般論ならfalse" },
-              isNotAI: { type: "BOOLEAN", description: "AI生成の疑いがなければtrue、AIっぽいならfalse" },
-              isNotJustOpinion: { type: "BOOLEAN", description: "感想文でなければtrue、単なる感想・意見文ならfalse" }
+              isSpecific: { type: "BOOLEAN", description: "自身の具体的な業務と適用シーンが明確に書かれていればtrue、曖昧ならfalse" },
+              isNotGeneral: { type: "BOOLEAN", description: "一般的な説明ではなく自身の業務に落とし込まれていればtrue、一般論ならfalse" },
+              isNotAI: { type: "BOOLEAN", description: "AI生成の疑いがなければtrue、AIの特徴があればfalse" },
+              isNotJustOpinion: { type: "BOOLEAN", description: "具体的な活用行動が書かれていればtrue、単なる感想や意見、要望ならfalse" }
             },
             required: ["reasoning", "isSpecific", "isNotGeneral", "isNotAI", "isNotJustOpinion"]
           }
